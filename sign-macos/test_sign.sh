@@ -118,7 +118,7 @@ chmod +x "$FAKEBIN/security"
 # the file whose path ends with the value given. A single global knob cannot
 # express "this binary verifies and the next one does not", and a suite that
 # cannot express that cannot tell "every file was assessed" from "the first
-# file was assessed", which is the bug round 5 fixed.
+# file was assessed".
 cat > "$FAKEBIN/codesign" <<'EOF'
 #!/usr/bin/env bash
 echo "codesign $*" >> "$ARGV_LOG"
@@ -290,11 +290,11 @@ grep -q 'security import' "$ARGV_LOG" \
 grep -q 'security set-key-partition-list' "$ARGV_LOG" \
   && ok "keychain-open sets the partition list" || fail "no partition list in: $(cat "$ARGV_LOG")"
 
-# Regression test: the final `security list-keychains -s ...` line used to
-# quote the inner command substitution, collapsing N pre-existing keychains
-# into one argv item joined by embedded newlines instead of N separate path
-# arguments. A single pre-existing keychain hid this (there was nothing to
-# join), so this test stages two.
+# The final `security list-keychains -s ...` line must pass N pre-existing
+# keychains as N separate path arguments. Quoting the inner command
+# substitution would collapse them into one argv item joined by embedded
+# newlines, and a single pre-existing keychain cannot show that (there is
+# nothing to join), so this test stages two.
 two_keychains='    "/Users/runner/Library/Keychains/login.keychain-db"
     "/Users/runner/Library/Keychains/other.keychain-db"'
 out="$(FAKE_SECURITY_OUT="$two_keychains" run_sign keychain-open)"; rc=$?
@@ -375,8 +375,8 @@ grep -q -- '--verify --strict' "$ARGV_LOG" \
 # notarytool's --output-format json is Swift's JSONEncoder: it pretty-prints
 # with a space either side of the colon ("status" : "Accepted") across
 # several lines. These fixtures use that real shape, so a status/id
-# extraction that regresses to a compact "status":"..." substring or sed
-# match fails here (it did: see the fix-round report for the reproduction).
+# extraction that relies on a compact "status":"..." substring or sed
+# match fails here.
 accepted='{
   "id" : "abc-123",
   "status" : "Accepted"
@@ -397,13 +397,11 @@ grep -q 'ditto ' "$ARGV_LOG" \
   && ok "notarize builds a zip with ditto" || fail "no ditto call"
 
 # ---- notarize: archiving one file and more than one -----------------------
-# ditto's archive mode (-c) accepts exactly one source. Before this fix,
-# `ditto -c -k --keepParent "$@" "$payload"` handed it every input file plus
-# the destination, which is invalid the moment there is more than one file.
-# This is exactly the failure stepss-helios hit on its first real run
-# (`ditto: Can't archive multiple sources`), and the old fake ditto accepted
-# the invalid call anyway (see the fix-round report for the red-then-green
-# transcript proving that against the pre-fix code).
+# ditto's archive mode (-c) accepts exactly one source. Handing it every
+# input file plus the destination (`ditto -c -k --keepParent "$@" "$payload"`)
+# is invalid the moment there is more than one file, and real ditto refuses
+# it with `ditto: Can't archive multiple sources`. The fake ditto refuses it
+# the same way.
 rm -rf "$TMPD/notary"
 out="$(FAKE_XCRUN_OUT="$accepted" run_sign notarize "$TMPD/ramses")"; rc=$?
 [ "$rc" = 0 ] && ok "notarize archives a single file" || fail "single-file notarize: $out"
@@ -449,13 +447,11 @@ grep -q 'notarytool log' "$ARGV_LOG" \
   && ok "a rejection fetches Apple's log" || fail "no log fetch: $(cat "$ARGV_LOG")"
 
 # A rejection's only actionable content is Apple's reason, and fetching it
-# needs all three App Store Connect arguments. The log call used to pass
-# --key-id and --issuer but not --key, so a real .dmg rejection answered
-# "Must provide all App Store Connect API arguments..." instead, and someone
-# had to query Apple's Notary API by hand. The key file was also deleted
-# straight after the submit, so even with --key added the call would have
-# been handed a path to a file that no longer existed. The fake xcrun models
-# both halves of that contract.
+# needs all three App Store Connect arguments. Without --key the log call is
+# answered "Must provide all App Store Connect API arguments..." instead of
+# Apple's reason, and the key file has to still exist when the log is
+# fetched, after the submit. The fake xcrun models both halves of that
+# contract.
 grep -qE '^xcrun notarytool log .*--key .*--key-id .*--issuer ' "$ARGV_LOG" \
   && ok "the log fetch passes all three API arguments" \
   || fail "the log call is missing an API argument: $(grep 'notarytool log' "$ARGV_LOG")"
@@ -484,8 +480,7 @@ fi
 
 # The decoded private key must not outlive the process on either path. An
 # EXIT trap removes it, so a normal return, an early exit and an errexit
-# abort are all covered; the rm that used to sit after the submit covered
-# only the first and ran too early for the log fetch.
+# abort are all covered.
 P8="$TMPD/notary/key.p8"
 out="$(FAKE_XCRUN_OUT="$invalid" run_sign notarize "$TMPD/ramses")"; rc=$?
 [ ! -e "$P8" ] && ok "the private key does not survive a rejected run" \
@@ -495,12 +490,11 @@ out="$(FAKE_XCRUN_OUT="$accepted" run_sign notarize "$TMPD/ramses")"; rc=$?
                || fail "the private key was left at $P8 after an accepted run"
 
 # notarytool's --output-format json can still land a raw error string on
-# stdout (an auth failure, a network error), which is not JSON at all. This
-# used to raise an unhandled JSONDecodeError inside json_field; under `set
-# -e` the enclosing `status="$(...)"` assignment then aborted sign.sh on a
-# Python traceback, before the "not accepted" message printed and before the
-# log fetch ever ran (see the fix-round report for the before/after
-# transcripts).
+# stdout (an auth failure, a network error), which is not JSON at all. An
+# unhandled JSONDecodeError inside json_field would, under `set -e`, abort
+# sign.sh at the enclosing `status="$(...)"` assignment on a Python
+# traceback, before the "not accepted" message prints and before the log
+# fetch runs.
 badjson='error: could not connect to notarization service'
 out="$(FAKE_XCRUN_OUT="$badjson" run_sign notarize "$TMPD/ramses")"; rc=$?
 [ "$rc" != 0 ] && ok "notarize fails on unparseable notarytool output" \
@@ -512,14 +506,13 @@ case "$out" in *"$badjson"*) ok "the received (non-JSON) text is echoed" ;;
 case "$out" in *Traceback*) fail "a Python traceback leaked to the caller: $out" ;;
                *) ok "no raw Python traceback leaks to the caller" ;; esac
 
-# ---- empty file list (the action.yml side of the same fix round) ---------
-# action.yml now checks ${#files[@]} before ever expanding "${files[@]}" (or
-# indexing "${files[0]}"), so an empty paths input calls sign.sh with zero
-# file arguments instead of letting the shell expand an empty array — which
-# raises "unbound variable" under bash 3.2's `set -u` (fixed in bash 4.4;
-# the macOS runner's stock /bin/bash predates that fix and this sandbox's
-# bash postdates it, so the crash itself cannot be reproduced here — see the
-# fix-round report). This pins the sign.sh side of that fix: the contract
+# ---- empty file list --------------------------------------------------------
+# action.yml checks ${#files[@]} before ever expanding "${files[@]}", so an
+# empty paths input calls sign.sh with zero file arguments instead of letting
+# the shell expand an empty array — which raises "unbound variable" under
+# bash 3.2's `set -u` (fixed in bash 4.4; the macOS runner's stock /bin/bash
+# predates that fix and a Linux bash postdates it, so the crash itself cannot
+# be reproduced here). This pins the sign.sh side: the contract
 # action.yml's empty branch relies on is that sign.sh's own message, not a
 # shell error, is what a caller sees.
 out="$(run_sign sign)"; rc=$?
@@ -540,21 +533,19 @@ out="$(run_sign staple "$TMPD/STEPSS.dmg")"; rc=$?
 grep -q 'xcrun stapler staple' "$ARGV_LOG" && ok "staple staples" || fail "no staple call"
 grep -q 'xcrun stapler validate' "$ARGV_LOG" && ok "staple validates" || fail "no validate call"
 
-# assess: a bare executable. `spctl --assess --type execute` used to be asked
-# here and answered "rejected (the code is valid but does not seem to be an
-# app)" with exit 3, because a plain Mach-O tool is not an application bundle
-# and spctl assesses application bundles. helios, ramses, CODEGEN and dyngraph
-# all ship bare executables, so that was four of the five callers failing on a
-# correctly signed, Apple-notarized binary. The fake spctl above now answers
-# exactly that way, so a regression to spctl for this artefact kind fails here
-# rather than on the runner.
+# assess: a bare executable. `spctl --assess --type execute` answers
+# "rejected (the code is valid but does not seem to be an app)" with exit 3
+# for a plain Mach-O tool, because spctl assesses application bundles.
+# helios, ramses, CODEGEN and dyngraph all ship bare executables, so asking
+# spctl would fail four of the five callers on a correctly signed,
+# Apple-notarized binary. The fake spctl above answers exactly that way, so
+# using spctl for this artefact kind fails here rather than on the runner.
 #
-# What replaced it was a signature check plus a codesign "=notarized"
-# requirement test, and the requirement test is gone again: on a real runner
-# it reported no ticket for a binary notarytool had returned Accepted for
-# twenty seconds earlier. There are no assertions here about notarization,
-# deliberately. cmd_notarize is where that is established, and its assertions
-# are in the notarize block above.
+# There are no assertions here about notarization, deliberately: codesign's
+# "=notarized" requirement reports no ticket for a binary notarytool has just
+# accepted (see assess_executable in sign.sh). cmd_notarize is where
+# notarization is established, and its assertions are in the notarize block
+# above.
 out="$(run_sign assess "$TMPD/ramses")"; rc=$?
 [ "$rc" = 0 ] && ok "assess passes a validly signed bare executable" \
                || fail "assess on a bare executable exited $rc: $out"
@@ -619,10 +610,9 @@ grep -q -- 'spctl --assess --type install' "$ARGV_LOG" \
   && ok "a .pkg is still assessed by spctl as an install" \
   || fail "no install assessment for the .pkg: $(cat "$ARGV_LOG")"
 
-# assess: every file, not just the first. The action used to close with
-# `assess "${files[0]}"`, so helios's libhelios_api.dylib and ramses's
-# ramses.so were signed and notarized but never checked. A problem confined
-# to the second artefact passed the step.
+# assess: every file, not just the first. helios's libhelios_api.dylib and
+# ramses's ramses.so are second artefacts, and a problem confined to one of
+# them must fail the step.
 : > "$ARGV_LOG"
 out="$(run_sign assess "$TMPD/ramses" "$TMPD/ramses.so")"; rc=$?
 [ "$rc" = 0 ] && ok "assess passes two validly signed executables" \
@@ -634,8 +624,8 @@ grep -qE '^codesign --verify --strict --verbose=2 .*/ramses\.so$' "$ARGV_LOG" \
   && ok "the second file gets its own signature check" \
   || fail "no signature check for the second file: $(cat "$ARGV_LOG")"
 
-# The second file fails and the first does not. This is the case the old
-# single-file assess could not see at all.
+# The second file fails and the first does not. A single-file assess cannot
+# see this case at all.
 out="$(FAKE_CODESIGN_FAIL_TARGET=ramses.so run_sign assess "$TMPD/ramses" "$TMPD/ramses.so")"; rc=$?
 [ "$rc" = 1 ] && ok "a failure on the second file fails the step" \
                || fail "assess exited $rc when the second file failed: $out"
