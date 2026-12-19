@@ -139,9 +139,8 @@ runs:
             bash "$ACTION_PATH/sign.sh" notarize
           else
             bash "$ACTION_PATH/sign.sh" notarize "${files[@]}"
-            # Every file, not just the first. This used to pass
-            # "${files[0]}", which left helios's libhelios_api.dylib and
-            # ramses's ramses.so unassessed. sign.sh assess takes a list and
+            # Every file, not just the first: helios's libhelios_api.dylib and
+            # ramses's ramses.so need assessing too. sign.sh assess takes a list and
             # loops inside, so the shell here expands the array once, under
             # the same count guard, and no loop of its own is needed.
             bash "$ACTION_PATH/sign.sh" assess "${files[@]}"
@@ -160,9 +159,8 @@ runs:
     # keychain-path to jpackage's --mac-signing-keychain, sets
     # keep-keychain: true and is then responsible for calling this action
     # again with mode: close under `if: always()`. Without that input the
-    # keychain was deleted before the calling workflow's next step could ever
-    # see it, which made keychain-path an output naming a file that no longer
-    # existed.
+    # keychain is deleted before the calling workflow's next step can see it,
+    # and keychain-path names a file that does not exist.
     #
     # mode: close always closes, whatever keep-keychain says, because that is
     # the entire purpose of the mode. sign.sh keychain-close succeeds when

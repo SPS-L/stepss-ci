@@ -176,10 +176,9 @@ except Exception:
 # actionable thing a failed run produces. It must not outlive the process,
 # because it is a private key sitting on a runner. An EXIT trap does both, on
 # every path out of cmd_notarize: a normal return, each of the early exits,
-# and an errexit abort anywhere in between. Moving the `rm` to the end of the
-# happy path would cover none of those, and putting it straight after the
-# submit, which is where it used to be, deleted the key before the one call
-# that needed it.
+# and an errexit abort anywhere in between. An `rm` at the end of the happy
+# path would cover none of those, and one straight after the submit would
+# delete the key before the one call that needs it.
 NOTARY_KEY_FILE=""
 remove_notary_key() {
   if [ -n "${NOTARY_KEY_FILE:-}" ]; then
@@ -288,16 +287,14 @@ cmd_staple() {
 # failed every one of them on a step meant to confirm the work.
 #
 # So the closing check for a bare executable is signature verification, and
-# only that. Notarization is NOT verified here, deliberately, and the next
-# person to notice that should read the rest of this comment before adding it
-# back, because it has been added and removed once already.
+# only that. Notarization is NOT verified here, deliberately; read the rest of
+# this comment before adding such a check.
 #
 # A notarization ticket staples into a .app, .pkg or .dmg and nowhere else. It
 # cannot be attached to a loose Mach-O file, so there is nothing on the binary
 # to check and the only route left is asking Apple. The documented way to do
-# that is codesign's "=notarized" requirement, and it was tried, on a real
-# macOS runner, in the release that shipped this file's previous version.
-# Twenty seconds after notarytool returned
+# that is codesign's "=notarized" requirement, and on a real macOS runner it
+# gives the wrong answer. Twenty seconds after notarytool returned
 #
 #   notarytool status: Accepted
 #
@@ -309,10 +306,9 @@ cmd_staple() {
 # That requirement does not resolve against Apple's records the way the
 # documentation reads for standalone code, and a check that reports a binary
 # Apple has just accepted as unnotarized is worse than no check: it fails
-# real releases and teaches everyone to ignore the step. The objection in
-# Apple Developer Forums thread 670401, that the "notarized" requirement
-# should not be used this way, was read and overridden when this was written
-# and turned out to be right.
+# real releases and teaches everyone to ignore the step. Apple Developer
+# Forums thread 670401 makes the same point: the "notarized" requirement
+# should not be used this way.
 #
 # The evidence that these binaries are notarized is `cmd_notarize` above,
 # which waits for Apple's verdict and fails the run on anything other than
